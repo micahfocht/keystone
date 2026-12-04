@@ -410,7 +410,7 @@ PY
 }
 
 install_keystone_packages() {
-  local pip="$VENV/bin/pip" requirements requirement
+  local pip="$VENV/bin/pip" requirements requirement wheel_dir=""
   local openvino_args=()
   if [ "$accel_mode" = intel ]; then
     requirements=$("$VENV/bin/python" - "$SRC_DIR/pyproject.toml" <<'PY'
@@ -428,9 +428,17 @@ PY
   fi
   "$pip" install --quiet --disable-pip-version-check --upgrade "${SRC_DIR}[mqtt]"
   if [ "$accel_mode" = intel ]; then
+    # Download OpenVINO wheels first so a missing wheel (e.g. unsupported Python version)
+    # never leaves the environment without the working CPU onnxruntime wheel.
+    wheel_dir=$(mktemp -d)
+    if ! "$pip" download --quiet --disable-pip-version-check --dest "$wheel_dir" "${openvino_args[@]}"; then
+      rm -rf "$wheel_dir"
+      die "Could not download OpenVINO packages for $("$VENV/bin/python" --version 2>&1); keeping the installed CPU runtime. Re-run with KEYSTONE_ACCEL=cpu to install without OpenVINO."
+    fi
     # Removing the CPU wheel deletes shared files even when OpenVINO is already installed.
     "$pip" uninstall -y onnxruntime
-    "$pip" install --quiet --disable-pip-version-check --force-reinstall "${openvino_args[@]}"
+    "$pip" install --quiet --disable-pip-version-check --no-index --find-links "$wheel_dir" --force-reinstall "${openvino_args[@]}"
+    rm -rf "$wheel_dir"
   fi
 }
 

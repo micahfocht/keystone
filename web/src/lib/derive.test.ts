@@ -123,6 +123,15 @@ describe("acceleration", () => {
         activeProviders: { embeddingsVision: "CPUExecutionProvider" },
       },
     })).toMatchObject({ label: "CPU", hardware: false })
+    expect(detectAcceleration({
+      acceleration: {
+        enabled: false,
+        provider: "openvino",
+        openvinoDevice: "GPU",
+        precision: "FP16",
+        activeProviders: { embeddingsVision: "CPUExecutionProvider" },
+      },
+    })).toMatchObject({ label: "CPU", detail: "Hardware acceleration disabled", hardware: false })
   })
 
   it("prefers the explicit label and lists per-model providers", () => {

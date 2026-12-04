@@ -231,6 +231,9 @@ function detectAccelerationBase(status: KeystoneStatus): AccelView {
       loaded: str(provider).toLowerCase() !== "unloaded",
     }
   })
+  if (accel.enabled === false) {
+    return { models, label: "CPU", detail: "Hardware acceleration disabled", hardware: false }
+  }
   for (const gpu of GPU_PROVIDERS) {
     const gpuCount = models.filter((m) => m.provider === gpu).length
     if (gpuCount) {

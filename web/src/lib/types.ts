@@ -80,6 +80,7 @@ export interface EmbeddingsStatus {
 }
 
 export interface AccelerationStatus {
+  enabled?: boolean
   label?: string
   active?: string
   backend?: string

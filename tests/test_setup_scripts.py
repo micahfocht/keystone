@@ -509,13 +509,18 @@ write_if_changed() { cat >"$1"; }
     if expected == "intel":
         with (REPO / "pyproject.toml").open("rb") as file:
             requirements = tomllib.load(file)["project"]["optional-dependencies"]["openvino"]
-        assert actions == [
+        req_str = " ".join(requirements)
+        assert actions[:2] == [
             "apt-get install -y -qq --no-install-recommends "
             "intel-media-va-driver intel-opencl-icd ocl-icd-libopencl1 libva-drm2",
             base_install,
+        ]
+        assert actions[2].startswith("pip download --quiet --disable-pip-version-check --dest ")
+        assert actions[2].endswith(f" {req_str}")
+        wheel_dir = actions[2].split("--dest ", 1)[1].split(" ", 1)[0]
+        assert actions[3:] == [
             "pip uninstall -y onnxruntime",
-            "pip install --quiet --disable-pip-version-check --force-reinstall "
-            + " ".join(requirements),
+            f"pip install --quiet --disable-pip-version-check --no-index --find-links {wheel_dir} --force-reinstall {req_str}",
             "usermod -aG render keystone",
             "usermod -aG video keystone",
         ]
@@ -533,6 +538,40 @@ write_if_changed() { cat >"$1"; }
         assert load_config(config_path).acceleration.ffmpeg_hwaccel == (
             "auto" if expected == "intel" else "none"
         )
+
+
+def test_native_install_keeps_cpu_wheel_when_openvino_download_fails(tmp_path):
+    venv = _make_fake_venv(tmp_path)
+    pip = venv / "bin/pip"
+    pip.write_text(
+        '#!/bin/sh\n'
+        'printf "pip %s\\n" "$*" >>"$TRACE"\n'
+        'if [ "$1" = download ]; then exit 1; fi\n',
+        encoding="utf-8",
+    )
+    pip.chmod(0o755)
+    trace = tmp_path / "trace"
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", _source_install_lib() + "\ninstall_keystone_packages\n"],
+        env={
+            **os.environ,
+            "TRACE": str(trace),
+            "VENV": str(venv),
+            "SRC_DIR": str(REPO),
+            "accel_mode": "intel",
+            "has_openvino": "false",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "keeping the installed CPU runtime" in result.stderr
+    actions = trace.read_text(encoding="utf-8").splitlines()
+    assert len(actions) == 2
+    assert actions[0] == f"pip install --quiet --disable-pip-version-check --upgrade {REPO}[mqtt]"
+    assert actions[1].startswith("pip download ")
+    assert not any("uninstall" in line for line in actions)
 
 
 @pytest.mark.parametrize(("answer", "decode"), [("", "auto"), ("n", "none")])
