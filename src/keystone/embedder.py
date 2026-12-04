@@ -322,16 +322,20 @@ class ClipOnnxEmbedder:
                 feed = {inp.name: mask if "mask" in inp.name.lower() else ids for inp in inputs}
             if outputs_are_finite(sess.run(None, feed)):
                 return sess, session_provider_label(sess)
+            reason = "CLIP sanity check produced non-finite output."
             LOG.warning("CLIP %s on %s produced non-finite output", encoder, provider)
         except Exception as exc:
+            reason = f"CLIP sanity check failed: {exc}"
             LOG.warning("CLIP %s sanity check failed on %s: %s", encoder, provider, exc)
-        return create_onnx_session(
+        cpu, active = create_onnx_session(
             path,
             threads=self.config.threads,
             acceleration=self.acceleration,
             allow_openvino=False,
             label=f"clip:{encoder}",
         )
+        cpu.record_cpu_fallback(sess.requested_provider or provider, reason)
+        return cpu, active
 
     def _load_vision_session(self) -> GuardedSession:
         if not self.config.coreai_vision_model or (
@@ -353,7 +357,9 @@ class ClipOnnxEmbedder:
             session = CoreAIVisionSession(Path(self.config.coreai_vision_model), self.config.coreai_python)
         except Exception as exc:
             LOG.warning("Could not start Core AI CLIP vision: %s; using CPU", exc)
-            return load_cpu()
+            cpu = load_cpu()
+            cpu.record_cpu_fallback(COREAI_PROVIDER, f"Core AI initialization failed: {exc}")
+            return cpu
 
         return GuardedSession(
             session, label="clip:vision", provider=COREAI_PROVIDER, cpu_fallback=lambda: load_cpu().wrapped

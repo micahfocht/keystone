@@ -43,7 +43,7 @@ import aiohttp
 import numpy as np
 
 from .config import AccelerationConfig, SttConfig
-from .ort_runtime import CPU_EP, OPENVINO_EP, create_onnx_session
+from .ort_runtime import CPU_EP, OPENVINO_EP, create_onnx_session, session_provider_label
 
 LOG = logging.getLogger(__name__)
 
@@ -589,13 +589,19 @@ class WhisperOnnxTranscriber:
         self._ready = False
         self._prepare_lock = asyncio.Lock()
         self._run_lock = threading.Lock()
-        self.encoder_provider: str = "unloaded"
-        self.decoder_provider: str = "unloaded"
         self.decoder_quantization: str | None = None
         self.last_error: str | None = None
         self.transcriptions = 0
         self.last_elapsed_ms = 0
         self.total_elapsed_ms = 0
+
+    @property
+    def encoder_provider(self) -> str:
+        return session_provider_label(self._encoder) if self._encoder is not None else "unloaded"
+
+    @property
+    def decoder_provider(self) -> str:
+        return session_provider_label(self._decoder) if self._decoder is not None else "unloaded"
 
     # ---- files ---------------------------------------------------------------------------
     @property
@@ -633,7 +639,7 @@ class WhisperOnnxTranscriber:
         threads = max(1, int(self.config.threads))
         # Static-shape encoder may use OpenVINO with automatic CPU fallback; merged KV-cache
         # decoder has dynamic past-length axes and stays on CPUExecutionProvider.
-        self._encoder, self.encoder_provider = create_onnx_session(
+        self._encoder, _ = create_onnx_session(
             enc_path,
             threads=threads,
             acceleration=self.acceleration,
@@ -652,7 +658,7 @@ class WhisperOnnxTranscriber:
                     self.model,
                 )
         try:
-            self._decoder, self.decoder_provider = self._load_cpu_decoder(dec_path, threads)
+            self._decoder, _ = self._load_cpu_decoder(dec_path, threads)
             self.decoder_quantization = self.quantization
         except Exception as exc:
             # Some fp16 exports return an outer-scope value directly from an If branch.
@@ -664,7 +670,7 @@ class WhisperOnnxTranscriber:
                 self.model, exc,
             )
             _, rel = whisper_model_files("fp32")
-            self._decoder, self.decoder_provider = self._load_cpu_decoder(self._ensure_file(rel), threads)
+            self._decoder, _ = self._load_cpu_decoder(self._ensure_file(rel), threads)
             self.decoder_quantization = "fp32"
         self._tokenizer = Tokenizer.from_file(str(self.model_dir / "tokenizer.json"))
         gen = json.loads((self.model_dir / "generation_config.json").read_text(encoding="utf-8"))
@@ -755,8 +761,6 @@ class WhisperOnnxTranscriber:
         self._encoder = None
         self._decoder = None
         self._ready = False
-        self.encoder_provider = "unloaded"
-        self.decoder_provider = "unloaded"
         self.decoder_quantization = None
 
     # ---- inference -----------------------------------------------------------------------
