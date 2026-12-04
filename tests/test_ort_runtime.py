@@ -161,6 +161,7 @@ def _make_jpeg(size: tuple[int, int] = (64, 48), color: tuple[int, int, int] = (
 
 def test_acceleration_config_defaults_and_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     cfg = Config(state_dir=tmp_path).resolve_defaults()
+    assert cfg.acceleration.enabled is True
     assert cfg.acceleration.provider == "auto"
     assert cfg.acceleration.openvino_device == "AUTO:GPU,CPU"
     assert cfg.acceleration.openvino_cache_dir == str(tmp_path.resolve() / "ov_cache")
@@ -174,6 +175,7 @@ def test_acceleration_config_defaults_and_env(tmp_path: Path, monkeypatch: pytes
         f"state_dir: {tmp_path}\n"
         "device:\n  advertise_ip: 127.0.0.1\n"
         "acceleration:\n"
+        '  enabled: "false"\n'
         "  provider: openvino\n"
         "  openvino_device: NPU\n"
         "  openvino_precision: FP32\n"
@@ -183,6 +185,7 @@ def test_acceleration_config_defaults_and_env(tmp_path: Path, monkeypatch: pytes
         encoding="utf-8",
     )
     loaded = load_config(yml)
+    assert loaded.acceleration.enabled is False
     assert loaded.acceleration.provider == "openvino"
     assert loaded.acceleration.openvino_device == "NPU"
     assert loaded.acceleration.openvino_precision == "FP32"
@@ -190,6 +193,7 @@ def test_acceleration_config_defaults_and_env(tmp_path: Path, monkeypatch: pytes
     assert loaded.acceleration.ffmpeg_hwaccel == "auto"
     assert loaded.acceleration.ffmpeg_device == "/dev/dri/renderD129"
 
+    monkeypatch.setenv("KEYSTONE_ACCEL_ENABLED", "true")
     monkeypatch.setenv("KEYSTONE_ACCEL_PROVIDER", "cpu")
     monkeypatch.setenv("KEYSTONE_ACCEL_OPENVINO_DEVICE", "AUTO:NPU,GPU,CPU")
     monkeypatch.setenv("KEYSTONE_ACCEL_OPENVINO_CACHE_DIR", str(tmp_path / "custom_ov"))
@@ -198,6 +202,7 @@ def test_acceleration_config_defaults_and_env(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setenv("KEYSTONE_ACCEL_FFMPEG_HWACCEL", "vaapi")
     monkeypatch.setenv("KEYSTONE_ACCEL_FFMPEG_DEVICE", "/dev/dri/renderD130")
     overridden = load_config(yml)
+    assert overridden.acceleration.enabled is True
     assert overridden.acceleration.provider == "cpu"
     assert overridden.acceleration.openvino_device == "AUTO:NPU,GPU,CPU"
     assert overridden.acceleration.openvino_cache_dir == str(tmp_path / "custom_ov")
@@ -205,6 +210,9 @@ def test_acceleration_config_defaults_and_env(tmp_path: Path, monkeypatch: pytes
     assert overridden.acceleration.openvino_gpu_large_allocations is True
     assert overridden.acceleration.ffmpeg_hwaccel == "vaapi"
     assert overridden.acceleration.ffmpeg_device == "/dev/dri/renderD130"
+
+    monkeypatch.setenv("KEYSTONE_ACCEL_ENABLED", "false")
+    assert load_config(yml).acceleration.enabled is False
 
 
 @pytest.mark.parametrize(
@@ -225,6 +233,24 @@ def test_acceleration_config_rejects_invalid_values(tmp_path: Path, field: str, 
 # ---------------------------------------------------------------------------
 # create_onnx_session — OpenVINO selection, options, and safe CPU fallback
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("provider", ["auto", "openvino", "coreml", "cuda", "migraphx"])
+def test_disabled_acceleration_forces_cpu(monkeypatch, provider):
+    env = _install_fake_ort(
+        monkeypatch, available_providers=[OPENVINO_EP, COREML_EP, CUDA_EP, MIGRAPHX_EP, CPU_EP]
+    )
+    monkeypatch.setattr(sys, "platform", "darwin" if provider == "coreml" else "linux")
+    session, active = create_onnx_session(
+        "model.onnx",
+        acceleration=AccelerationConfig(enabled=False, provider=provider),
+        allow_coreml=True,
+        allow_cuda=True,
+        allow_migraphx=True,
+    )
+    assert active == CPU_EP
+    assert session.get_providers() == [CPU_EP]
+    assert [call["providers"] for call in env.calls] == [[CPU_EP]]
 
 
 def test_create_onnx_session_openvino_auto_and_cache_dir(
@@ -832,12 +858,14 @@ async def test_face_enhancer_and_lpr_providers(
     assert lpr.status()["ocrProvider"] == (CPU_EP if ep == MIGRAPHX_EP else expected)
 
 
+@pytest.mark.parametrize("enabled", [True, False])
 def test_runtime_status_includes_acceleration_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
 ):
     _install_fake_ort(monkeypatch, available_providers=[OPENVINO_EP, CPU_EP])
     cfg = Config(state_dir=tmp_path)
     cfg.device.advertise_ip = "127.0.0.1"
+    cfg.acceleration.enabled = enabled
     cfg.acceleration.provider = "auto"
     cfg.acceleration.openvino_device = "AUTO:NPU,GPU,CPU"
     cfg.acceleration.openvino_precision = "FP16"
@@ -849,6 +877,7 @@ def test_runtime_status_includes_acceleration_report(
     runtime = KeystoneRuntime(cfg)
     status = runtime.get_status()
     acc = status["acceleration"]
+    assert acc["enabled"] is enabled
     assert acc["provider"] == "auto"
     assert acc["openvinoAvailable"] is True
     assert acc["openvinoDevice"] == "AUTO:NPU,GPU,CPU"
@@ -1044,6 +1073,26 @@ async def test_aiport_vaapi_stays_disabled_when_probe_false(
     monkeypatch.setattr(aiport_mod, "probe_vaapi_device", lambda _dev: False)
     svc = AiPortService(cfg, expected_fingerprint="0" * 64, detector=_FakeDetector())  # type: ignore[arg-type]
     cam = PairedCameraState(device_id="CAM_NO_DRI", stream_url="rtsp://127.0.0.1/s1")
+    assert await svc._analyzer_hwaccel(cam) is None
+
+
+@pytest.mark.parametrize(
+    ("platform", "mode"),
+    [("linux", "auto"), ("linux", "vaapi"), ("darwin", "auto"), ("darwin", "videotoolbox")],
+)
+async def test_aiport_acceleration_disabled_skips_decode_probes(tmp_path, monkeypatch, platform, mode):
+    def unexpected_probe(*_args):
+        pytest.fail("Probed a hardware decoder while acceleration was disabled")
+
+    cfg = Config(state_dir=tmp_path)
+    cfg.device.advertise_ip = "127.0.0.1"
+    cfg.aiport.enabled = True
+    cfg.acceleration = AccelerationConfig(enabled=False, ffmpeg_hwaccel=mode)
+    monkeypatch.setattr(aiport_mod.sys, "platform", platform)
+    monkeypatch.setattr(aiport_mod, "probe_vaapi_device", unexpected_probe)
+    monkeypatch.setattr(aiport_mod, "probe_videotoolbox", unexpected_probe)
+    svc = AiPortService(cfg, expected_fingerprint="0" * 64, detector=_FakeDetector())  # type: ignore[arg-type]
+    cam = PairedCameraState(device_id="CAM_CPU", stream_url="rtsp://127.0.0.1/s1")
     assert await svc._analyzer_hwaccel(cam) is None
 
 
@@ -1397,7 +1446,7 @@ def test_cpu_model_override_does_not_disable_other_coreml_models(monkeypatch):
         assert provider == expected
 
 
-@pytest.mark.parametrize("mode", ["coreai", "cpu", "startup_failure", "runtime_failure"])
+@pytest.mark.parametrize("mode", ["coreai", "cpu", "disabled", "startup_failure", "runtime_failure"])
 async def test_clip_coreai_opt_in_and_cpu_fallback(monkeypatch, tmp_path, mode):
     class Cpu:
         def run(self, _outputs, inputs):
@@ -1405,7 +1454,8 @@ async def test_clip_coreai_opt_in_and_cpu_fallback(monkeypatch, tmp_path, mode):
 
     class CoreAI:
         def __init__(self, model, python):
-            assert mode != "cpu"
+            if mode in {"cpu", "disabled"}:
+                pytest.fail("Launched Core AI despite CPU-only settings")
             assert model == tmp_path / "image_encoder.aimodel"
             assert python == "/opt/coreai/bin/python"
             if mode == "startup_failure":
@@ -1427,7 +1477,9 @@ async def test_clip_coreai_opt_in_and_cpu_fallback(monkeypatch, tmp_path, mode):
             coreai_vision_model=str(tmp_path / "image_encoder.aimodel"),
             coreai_python="/opt/coreai/bin/python",
         ),
-        acceleration=AccelerationConfig(provider="cpu" if mode == "cpu" else "auto"),
+        acceleration=AccelerationConfig(
+            enabled=mode != "disabled", provider="cpu" if mode == "cpu" else "auto"
+        ),
     )
     emb._vision_sess = emb._load_vision_session()
     emb._ready = True

@@ -124,6 +124,10 @@ Enter your Protect controller's IP and an optional vision server URL (leave it b
 
 </details>
 
+On x86-64 Linux, both installers offer OpenVINO inference and VA-API decoding when they detect an Intel GPU during interactive setup. Set `KEYSTONE_ACCEL=auto` before running either installer to use detection in an unattended install, or `KEYSTONE_ACCEL=intel` (`openvino` is an alias) to request the Intel runtime explicitly. New unattended installs use CPU packages when the variable is unset. Upgrades preserve an installed OpenVINO runtime unless you select `KEYSTONE_ACCEL=cpu`.
+
+The Proxmox installer maps the Intel render node and its card node when available into the unprivileged container. If the host does not support `pct set --dev0`, use a Proxmox VE release with LXC Device Passthrough or configure an unprivileged device mapping manually. The render node needs read/write access for the guest's `render` group, and the card node for `video`. For an existing install, set `acceleration.ffmpeg_hwaccel: auto` in `/etc/keystone/config.yaml` and point `acceleration.ffmpeg_device` to the mapped render node if it differs from `/dev/dri/renderD128`.
+
 ### Unraid
 
 Add the template from the Unraid terminal (until it's in Community Applications):
@@ -443,18 +447,17 @@ Off by default so existing installs don't kick off a multi-hour backfill unexpec
 
 ### Optional Intel GPU / NPU acceleration (OpenVINO & VA-API)
 
-Keystone defaults to CPU and software video decode on Linux so it works everywhere with no drivers. On Intel Core Ultra, Arc, or N100 hosts, you can offload ONNX models to OpenVINO and AI Port video decode to VA-API:
-
-```bash
-pip install -e ".[openvino]"
-```
+Keystone defaults to CPU and software video decode with the standard Linux installation. The [Linux and Proxmox installers](#proxmox-lxc-debian-or-ubuntu) can install the Intel runtime for OpenVINO inference and VA-API decoding on hosts such as Intel Core Ultra, Arc, or N100.
 
 ```yaml
 acceleration:
+  enabled: true                  # Set false for CPU inference and software video decode
   provider: auto                  # auto | cpu | openvino | coreml | cuda | migraphx
   openvino_device: "AUTO:GPU,CPU" # GPU | NPU | CPU | AUTO:GPU,CPU | AUTO:NPU,GPU,CPU
   ffmpeg_hwaccel: auto            # none | auto | vaapi | videotoolbox (AI Port decode only)
 ```
+
+Set `acceleration.enabled: false` or `KEYSTONE_ACCEL_ENABLED=false` in Keystone's service environment to force CPU inference and software decoding regardless of the backend settings. The default is `true`, which allows the configured providers to be used when available.
 
 If OpenVINO or VA-API fails to initialize, Keystone logs a warning and falls back to CPU automatically. Active providers show up on the status dashboard and in `/api/status`.
 

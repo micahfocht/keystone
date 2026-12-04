@@ -2294,9 +2294,9 @@ class AiPortService:
         )
 
     async def _analyzer_hwaccel(self, cam: PairedCameraState) -> str | None:
-        if cam.hwaccel_disabled:
-            return None
         accel = self.config.acceleration
+        if not accel.enabled or cam.hwaccel_disabled:
+            return None
         if accel.ffmpeg_hwaccel == "vaapi":
             return "vaapi"
         if accel.ffmpeg_hwaccel in {"auto", "videotoolbox"} and sys.platform == "darwin":
