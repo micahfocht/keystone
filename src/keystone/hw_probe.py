@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,8 @@ _KFD = Path("/dev/kfd")
 _NVIDIA = Path("/dev/nvidia0")
 _VENDORS = {"0x8086": "Intel", "0x1002": "AMD", "0x10de": "NVIDIA"}
 _VAAPI_LOCK = threading.Lock()
+_VAAPI_FAILURE_TTL_S = 60.0
+_VAAPI_CACHE: dict[tuple[str, str], tuple[bool, float]] = {}
 
 
 @dataclass(frozen=True)
@@ -72,10 +75,16 @@ def probe_vaapi_device(device: str) -> bool:
     return bool(device) and os.path.exists(device) and os.access(device, os.R_OK | os.W_OK)
 
 
-@lru_cache(maxsize=16)
 def _probe_vaapi_ffmpeg(ffmpeg_path: str, device: str) -> bool:
     if not probe_vaapi_device(device):
         return False
+    key = (ffmpeg_path, device)
+    now = time.monotonic()
+    cached = _VAAPI_CACHE.get(key)
+    if cached is not None:
+        ok, expires_at = cached
+        if ok or now < expires_at:
+            return ok
     try:
         subprocess.run(
             [
@@ -89,12 +98,26 @@ def _probe_vaapi_ffmpeg(ffmpeg_path: str, device: str) -> bool:
             check=True,
         )
     except (OSError, subprocess.SubprocessError):
+        if len(_VAAPI_CACHE) >= 16:
+            _VAAPI_CACHE.clear()
+        _VAAPI_CACHE[key] = (False, time.monotonic() + _VAAPI_FAILURE_TTL_S)
         return False
+    if len(_VAAPI_CACHE) >= 16:
+        _VAAPI_CACHE.clear()
+    _VAAPI_CACHE[key] = (True, float("inf"))
     return True
 
 
+def _clear_vaapi_cache() -> None:
+    with _VAAPI_LOCK:
+        _VAAPI_CACHE.clear()
+
+
+_probe_vaapi_ffmpeg.cache_clear = _clear_vaapi_cache  # type: ignore[attr-defined]
+
+
 def probe_vaapi_ffmpeg(ffmpeg_path: str, device: str) -> bool:
-    # lru_cache alone allows concurrent misses when cameras start together.
+    # Lock serializes concurrent misses when cameras start together.
     with _VAAPI_LOCK:
         return _probe_vaapi_ffmpeg(ffmpeg_path, device)
 

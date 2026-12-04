@@ -192,10 +192,12 @@ const COREML_UNITS: Record<string, string> = {
 
 function accelerationHardware(status: KeystoneStatus, accel: AccelerationStatus) {
   const accelerators = accel.openvinoDevices?.filter(({ id }) => /^(?:GPU|NPU)(?:\.|$)/i.test(id)) ?? []
-  const hasOpenvinoGpu = accelerators.some(({ id }) => /^GPU/i.test(id))
+  const openvinoGpuCount = accelerators.filter(({ id }) => /^GPU(?:\.|$)/i.test(id)).length
+  const intelRenderCount = (accel.hardware?.renderNodes ?? []).filter((node) => node.vendor === "Intel").length
+  const suppressIntelRenderNodes = openvinoGpuCount > 0 && openvinoGpuCount >= intelRenderCount
   const devices = new Set(accelerators.map(({ name }) => name))
   for (const node of accel.hardware?.renderNodes ?? []) {
-    if (node.vendor === "Intel" && hasOpenvinoGpu) continue
+    if (node.vendor === "Intel" && suppressIntelRenderNodes) continue
     devices.add([node.vendor, node.deviceId].filter(Boolean).join(" ") || node.path)
   }
   for (const path of accel.hardware?.gpuDeviceFiles ?? []) {

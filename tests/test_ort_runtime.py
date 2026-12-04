@@ -563,6 +563,7 @@ def test_create_onnx_session_silent_cpu_fallback_label(
         ("NPU", ["CPU", "NPU"], "NPU", False),
         ("AUTO:GPU,CPU", ["CPU", "GPU"], "AUTO:GPU,CPU", False),
         ("AUTO:NPU,GPU,CPU", ["CPU", "NPU"], "AUTO:NPU,CPU", False),
+        ("AUTO:NPU,GPU", ["CPU", "GPU"], "GPU", False),
     ],
 )
 def test_openvino_device_resolution(monkeypatch, spec, devices, target, fell_back):
@@ -602,6 +603,35 @@ def test_openvino_ort_runtime_cpu_switch_is_reported(monkeypatch):
     assert report["provider"] == CPU_EP and report["fellBack"]
     assert report["requestedProvider"] == provider
     assert "switched to CPU during inference" in report["fallbackReason"]
+    assert len(env.calls) == 1
+
+
+def test_clip_embedder_openvino_device_clears_after_runtime_cpu_fallback(monkeypatch, tmp_path):
+    from keystone.config import EmbeddingsConfig
+    from keystone.embedder import ClipOnnxEmbedder
+
+    env = _install_fake_ort(monkeypatch)
+    emb = ClipOnnxEmbedder(
+        EmbeddingsConfig(model_dir=str(tmp_path)),
+        acceleration=AccelerationConfig(provider="openvino", openvino_device="GPU"),
+    )
+    session, provider = create_onnx_session(
+        "vision.onnx",
+        acceleration=emb.acceleration,
+        label="clip:vision-fallback-status",
+    )
+    assert provider == f"{OPENVINO_EP}(GPU)"
+    emb._vision_sess = session
+    assert emb.status()["openvinoDevice"] == "GPU"
+
+    def run_on_cpu(*_args):
+        session.wrapped.get_providers = lambda: [CPU_EP]
+        return [np.ones((1, 768), dtype=np.float32)]
+
+    monkeypatch.setattr(session.wrapped, "run", run_on_cpu)
+    session.run(None, {})
+    assert emb.status()["provider"] == CPU_EP
+    assert emb.status()["openvinoDevice"] is None
     assert len(env.calls) == 1
 
 

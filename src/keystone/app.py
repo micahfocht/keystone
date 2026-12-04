@@ -191,11 +191,7 @@ class KeystoneRuntime:
             ),
         }
 
-    def _acceleration_status(
-        self, inference: dict[str, dict[str, Any]] | None = None
-    ) -> dict[str, Any]:
-        if inference is None:
-            inference = inference_health()
+    def _acceleration_status(self, inference: dict[str, dict[str, Any]]) -> dict[str, Any]:
         accel = self.config.acceleration
         active: dict[str, str] = {}
         if self.config.device.enabled and self.config.embeddings.enabled and self.embedder is not None:

@@ -622,14 +622,15 @@ class WhisperOnnxTranscriber:
         for rel in self.files:
             self._ensure_file(rel)
 
-    def _load_cpu_decoder(self, path: Path, threads: int) -> tuple[Any, str]:
-        return create_onnx_session(
+    def _load_cpu_decoder(self, path: Path, threads: int) -> Any:
+        session, _ = create_onnx_session(
             path,
             threads=threads,
             acceleration=self.acceleration,
             allow_openvino=False,
             label=f"stt:{self.model}:decoder",
         )
+        return session
 
     def _load_sync(self) -> None:
         self._ensure_files_sync()
@@ -658,7 +659,7 @@ class WhisperOnnxTranscriber:
                     self.model,
                 )
         try:
-            self._decoder, _ = self._load_cpu_decoder(dec_path, threads)
+            self._decoder = self._load_cpu_decoder(dec_path, threads)
             self.decoder_quantization = self.quantization
         except Exception as exc:
             # Some fp16 exports return an outer-scope value directly from an If branch.
@@ -670,7 +671,7 @@ class WhisperOnnxTranscriber:
                 self.model, exc,
             )
             _, rel = whisper_model_files("fp32")
-            self._decoder, _ = self._load_cpu_decoder(self._ensure_file(rel), threads)
+            self._decoder = self._load_cpu_decoder(self._ensure_file(rel), threads)
             self.decoder_quantization = "fp32"
         self._tokenizer = Tokenizer.from_file(str(self.model_dir / "tokenizer.json"))
         gen = json.loads((self.model_dir / "generation_config.json").read_text(encoding="utf-8"))

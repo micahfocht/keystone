@@ -112,6 +112,33 @@ def test_vaapi_ffmpeg_initializes_and_caches_result(linux_devices, monkeypatch, 
     assert len(calls) == (0 if failure == "permission" else 1)
 
 
+def test_vaapi_ffmpeg_recovers_after_transient_permission_or_timeout(linux_devices, monkeypatch):
+    dev, sysfs = linux_devices
+    device = _render_node(dev, sysfs, "renderD128", "0x8086")
+    accessible = False
+    monkeypatch.setattr(os, "access", lambda *_: accessible)
+    now = [100.0]
+    monkeypatch.setattr(hw_probe.time, "monotonic", lambda: now[0])
+    outcomes = [subprocess.TimeoutExpired(["ffmpeg"], 5), None]
+
+    def run(argv, **_kwargs):
+        outcome = outcomes.pop(0)
+        if outcome is not None:
+            raise outcome
+
+    monkeypatch.setattr(subprocess, "run", run)
+    # Inaccessible device is not cached: recovers immediately once accessible.
+    assert not hw_probe.probe_vaapi_ffmpeg("ffmpeg", str(device))
+    accessible = True
+    # Transient FFmpeg timeout is cached for the negative TTL, then retries and succeeds.
+    assert not hw_probe.probe_vaapi_ffmpeg("ffmpeg", str(device))
+    assert not hw_probe.probe_vaapi_ffmpeg("ffmpeg", str(device))
+    assert len(outcomes) == 1
+    now[0] += hw_probe._VAAPI_FAILURE_TTL_S + 1.0
+    assert hw_probe.probe_vaapi_ffmpeg("ffmpeg", str(device))
+    assert not outcomes
+
+
 def test_auto_vaapi_selects_an_alternate_only_for_missing_default(linux_devices, monkeypatch):
     dev, sysfs = linux_devices
     first = _render_node(dev, sysfs, "renderD129", "0x8086")

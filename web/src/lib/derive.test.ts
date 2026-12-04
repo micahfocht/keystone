@@ -160,6 +160,33 @@ describe("acceleration", () => {
     expect(detectAcceleration({ acceleration: { activeProviders, openvinoDevices } })).toMatchObject({
       devices: ["Intel UHD Graphics 770"], hardware: true,
     })
+    expect(detectAcceleration({
+      acceleration: {
+        activeProviders,
+        openvinoDevices,
+        hardware: {
+          renderNodes: [
+            { path: "/dev/dri/renderD128", accessible: true, gid: 109, vendor: "Intel", vendorId: "0x8086", deviceId: "0x4680" },
+          ],
+          gpuDeviceFiles: [],
+          videoDecode: { ready: false, backend: "software", device: null },
+        },
+      },
+    }).devices).toEqual(["Intel UHD Graphics 770"])
+    expect(detectAcceleration({
+      acceleration: {
+        activeProviders,
+        openvinoDevices,
+        hardware: {
+          renderNodes: [
+            { path: "/dev/dri/renderD128", accessible: true, gid: 109, vendor: "Intel", vendorId: "0x8086", deviceId: "0x4680" },
+            { path: "/dev/dri/renderD129", accessible: true, gid: 109, vendor: "Intel", vendorId: "0x8086", deviceId: "0x56a0" },
+          ],
+          gpuDeviceFiles: [],
+          videoDecode: { ready: false, backend: "software", device: null },
+        },
+      },
+    }).devices).toEqual(["Intel UHD Graphics 770", "Intel 0x4680", "Intel 0x56a0"])
     expect(detectAcceleration({ acceleration: { activeProviders, openvinoDevices: [] } })).toMatchObject({
       hardware: false, detail: "OpenVINO execution device unverified",
     })

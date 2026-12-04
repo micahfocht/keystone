@@ -566,8 +566,11 @@ def _resolve_openvino_device(device: str) -> tuple[str | None, str | None]:
     requested = [target.strip() for target in targets.split(",")]
     matched = [target for target in requested if target.split("_", 1)[0] in available]
     if matched and any(target != "CPU" for target in matched):
-        if mode == "AUTO" and len(matched) != len(requested):
-            return f"AUTO:{','.join(matched)}", None
+        if mode == "AUTO":
+            if len(matched) == 1:
+                return matched[0], None
+            if len(matched) != len(requested):
+                return f"AUTO:{','.join(matched)}", None
         return device, None
     visible = ", ".join(device_id for device_id, _ in devices) or "no devices"
     reason = f"OpenVINO found {visible} and no accelerator matching {device}."

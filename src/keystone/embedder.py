@@ -229,7 +229,10 @@ class ClipOnnxEmbedder:
         self._unload_task: asyncio.Task[None] | None = None
         self.text_model_loads = 0
         self.text_model_unloads = 0
-        self._openvino_device: str | None = None
+
+    @property
+    def _openvino_device(self) -> str | None:
+        return extract_openvino_device(self.active_provider)
 
     @property
     def ready(self) -> bool:
@@ -382,7 +385,6 @@ class ClipOnnxEmbedder:
                 vision.close()
             raise
         self._vision_sess = vision
-        self._openvino_device = extract_openvino_device(self.active_provider)
         LOG.info(
             "Loaded CLIP ViT-L/14 (ONNX cache=%s, quantization=%s, vision=%s, text=%s, "
             "provider=%s, threads=%d)",
@@ -570,7 +572,6 @@ class ClipOnnxEmbedder:
         self._vision_sess = None
         self._tokenizer = None
         self._ready = False
-        self._openvino_device = None
 
 
 class OllamaTextEmbedder:
