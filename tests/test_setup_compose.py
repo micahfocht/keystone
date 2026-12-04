@@ -210,6 +210,12 @@ def test_setup_records_render_gid(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     mod.main(target=tmp_path)
     assert env_file.read_text() == contents
 
+    # Also preserve Compose's `export KEY=VALUE` dotenv syntax.
+    exported = "KEYSTONE_CONFIG_GID=1000\nexport KEYSTONE_RENDER_GID=450\nKEYSTONE_PG_ADMIN_PASSWORD=test\n"
+    env_file.write_text(exported)
+    mod.main(target=tmp_path)
+    assert env_file.read_text() == exported
+
 
 def test_clone_free_setup_fetches_missing_compose_file_and_uses_env_ip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

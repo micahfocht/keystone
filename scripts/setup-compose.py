@@ -139,9 +139,16 @@ def create_file(path: Path, contents: str, *, mode: int = 0o600) -> None:
 def parse_env(text: str) -> dict[str, str]:
     values = {}
     for line in text.splitlines():
-        key, sep, value = line.partition("=")
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, sep, value = stripped.partition("=")
         if sep:
-            values[key.strip()] = value.strip().strip("'\"")
+            name = key.strip()
+            if name.startswith("export") and len(name) > 6 and name[6].isspace():
+                name = name[6:].lstrip()
+            if name:
+                values[name] = value.strip().strip("'\"")
     return values
 
 
